@@ -1091,7 +1091,7 @@ body.training #training-notice { display: block; }
   }
 
   // ===== 先行申告カレンダー（2026-11-16追加） =====
-  var ADV_OFFS = null, ADV_ME = '', ADV_MONTH = '', ADV_MONTHS = [], ADV_EDIT_OPEN = false, ADV_MY = {};
+  var ADV_OFFS = null, ADV_ME = '', ADV_MONTH = '', ADV_MONTHS = [], ADV_EDIT_OPEN = false, ADV_MY = {}, ADV_FROM = '';
   var ADV_SHORT = { '清水真子': '清水', '宮﨑紅葉': '宮﨑', '森田有稀': '森田', '大城菜々実': '大城', '髙橋和': '髙橋', '秦美沙姫': '秦', '前田心輝': '前田', '夛賀裕也': '夛賀', '坂井勝': '坂井' };
   var ADV_CLOSED = [['2026-12-30', '2027-01-05']];
   function advTodayJst() { var j = new Date(Date.now() + 9 * 3600 * 1000); return j.getUTCFullYear() + '-' + ('0' + (j.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + j.getUTCDate()).slice(-2); }
@@ -1122,7 +1122,13 @@ body.training #training-notice { display: block; }
       delete window[cb];
       if (!res || res.status !== 'ok') { wrap.innerHTML = '<div class="sub">カレンダーを読み込めませんでした。</div>'; return; }
       ADV_OFFS = res.offs || {}; ADV_ME = res.fullName || '';
-      var base = advTodayJst().slice(0, 7).split('-');
+      ADV_FROM = res.from || '';
+      if (res.period && res.period.start && res.period.days && res.period.start !== PERIOD.start) {
+        PERIOD = res.period;
+        PERIOD.days.forEach(function (d) { d.isHol = HOLIDAYS[d.date] === 1; });
+        buildShiftForm();
+      }
+      var base = (ADV_FROM || advTodayJst()).slice(0, 7).split('-');
       ADV_MONTHS = [0, 1, 2].map(function (k) { var d = new Date(Date.UTC(+base[0], +base[1] - 1 + k, 1)); return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2); });
       ADV_MONTH = ADV_MONTHS[0];
       renderAdvTabs(); renderAdvCalendar();
@@ -1156,6 +1162,7 @@ body.training #training-notice { display: block; }
         var iso = advAddDays(gridStart, w * 7 + c);
         var cls = (c === 0 ? 'sun' : '') + (c === 6 ? ' sat' : '');
         if (iso.slice(0, 7) !== ADV_MONTH) { html += '<td class="adv-cell out ' + cls + '"></td>'; continue; }
+        if (ADV_FROM && iso < ADV_FROM) { html += '<td class="adv-cell out ' + cls + '"></td>'; continue; }
         var inner = '<div class="adv-dnum">' + (+iso.slice(8)) + '</div>';
         if (advIsClosed(iso)) {
           inner += '<div class="adv-closed">' + (advInClosedRange(iso) ? '休業' : '定休日') + '</div>';
@@ -1192,6 +1199,7 @@ body.training #training-notice { display: block; }
     for (var d = 1; d <= last; d++) {
       var iso = ADV_MONTH + '-' + ('0' + d).slice(-2);
       if (advIsClosed(iso)) continue;
+      if (ADV_FROM && iso < ADV_FROM) continue;
       ADV_MY[iso] = (((ADV_OFFS || {})[iso] || {})[ADV_ME] || []).slice();
     }
   }
