@@ -341,6 +341,9 @@ body.training .hide-in-training { display: none !important; }
 #training-notice { display: none; margin-top: 20px; padding: 14px; background: #fffbe6; border: 2px solid #e6a817; border-radius: 10px; color: #333; font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
 body.training #training-notice { display: block; }
 #graduate-btn { display: none; margin-left: 8px; background: #2e7d32; color: #fff; border: none; border-radius: 6px; padding: 4px 10px; font-weight: bold; }
+/* 先行申告による自動入力（みなし） */
+.auto-chip { display: inline-block; margin-left: 6px; padding: 0 7px; font-size: 11px; font-weight: bold; border-radius: 8px; background: #e3f2fd; color: #1565c0; vertical-align: middle; }
+#deemed-banner { background: #fff8e1; border: 2px solid #ffe082; border-radius: 10px; padding: 9px 11px; font-size: 13px; line-height: 1.6; margin-bottom: 12px; color: #333; }
 </style>
 </head>
 <body>
@@ -465,6 +468,7 @@ body.training #training-notice { display: block; }
     <div id="adv-editor" class="hidden"></div>
   </div>
   <div class="sub">期間: <span id="period-label"></span><br>出勤できる日は「出勤できる」、休みたい日は「休み希望」を選んでください。夜に出勤できる場合は開始時間も選んでください。</div>
+  <div id="deemed-banner" class="hidden">先行申告をもとに、自動で入力しています。「自動」のついた日は出勤できる扱いになっています。休みたい日や、ちがう日は、そのまま直してください。締切（月曜23:30）までに直さなければ、この内容で提出したことになります。</div>
   <div class="reg-notice hidden">このアカウントはまだ登録されていません。「事務 たなか」に登録テンプレートでお名前などを送ってください。登録が済むまで送信できません。</div>
   <div id="weekend-counter" class="counter hidden"></div>
   <div id="days"></div>
@@ -1062,6 +1066,18 @@ body.training #training-notice { display: block; }
       updateCounter();
       wrap.addEventListener('change', updateCounter);
     }
+    // 自動入力（みなし）を本人が直したかを朝・夜ごとに記録する
+    wrap.addEventListener('change', function (ev) {
+      var t = ev.target;
+      if (!t) return;
+      if (t.name) {
+        var idx = Number(t.name.slice(1));
+        if (t.name.charAt(0) === 'm') TOUCHED[PERIOD.days[idx].date + ':am'] = true;
+        if (t.name.charAt(0) === 'n') TOUCHED[PERIOD.days[idx].date + ':pm'] = true;
+      } else if (t.id && t.id.charAt(0) === 't') {
+        TOUCHED[PERIOD.days[Number(t.id.slice(1))].date + ':pm'] = true;
+      }
+    });
   }
 
   function toggleTime(i) {
@@ -1076,7 +1092,9 @@ body.training #training-notice { display: block; }
         date: d.date, dow: d.dow, isSat: d.isSat, isSun: d.isSun,
         morning: document.querySelector('input[name="m' + i + '"][value="work"]').checked ? 'work' : 'off',
         night: nightWork ? 'work' : 'off',
-        nightStart: nightWork ? document.getElementById('t' + i).value : null
+        nightStart: nightWork ? document.getElementById('t' + i).value : null,
+        amSrc: slotSrc(d.date, 'am'),
+        pmSrc: slotSrc(d.date, 'pm')
       };
     });
   }
@@ -1090,8 +1108,69 @@ body.training #training-notice { display: block; }
       ' ※土日の夜は月に半分以上の出勤が約束になっています';
   }
 
+  // ===== 先行申告による自動入力（みなし出勤可、2026-11-30追加） =====
+  var PREFILL = null;
+  var TOUCHED = {};
+  function slotSrc(date, slot) {
+    if (PREFILL && PREFILL[date] && PREFILL[date][slot]) {
+      return TOUCHED[date + ':' + slot] ? '提出' : 'みなし';
+    }
+    return '提出';
+  }
+  function loadPrefill() {
+    if (typeof liff === 'undefined' || !liff.getAccessToken) return;
+    var cb = 'prefillCb_' + Date.now();
+    window[cb] = function (res) {
+      try { delete window[cb]; } catch (e) {}
+      if (!res || res.status !== 'ok' || !res.active) return;
+      PREFILL = res.days || {};
+      applyPrefill();
+    };
+    var s = document.createElement('script');
+    s.src = WEB_APP_URL + '?action=prefill&token=' + encodeURIComponent(liff.getAccessToken()) + dbgSuffix() +
+      '&dates=' + PERIOD.days.map(function (d) { return d.date; }).join(',') + '&callback=' + cb;
+    s.onerror = function () { try { delete window[cb]; } catch (e) {} };
+    document.body.appendChild(s);
+  }
+  function addAutoChip(i, slot) {
+    var dayDiv = document.getElementById('days').children[i];
+    if (!dayDiv) return;
+    var rows = dayDiv.querySelectorAll('.row');
+    var row = rows[slot === 'am' ? 0 : 1];
+    if (!row || row.querySelector('.auto-chip')) return;
+    var chip = document.createElement('span');
+    chip.className = 'auto-chip';
+    chip.textContent = '自動';
+    row.appendChild(chip);
+  }
+  function applyPrefill() {
+    var any = false;
+    PERIOD.days.forEach(function (d, i) {
+      var p = PREFILL[d.date];
+      if (!p) return;
+      if (p.am === 'deemed') {
+        document.querySelector('input[name="m' + i + '"][value="work"]').checked = true;
+        addAutoChip(i, 'am');
+        any = true;
+      } else if (p.am === 'off') { any = true; }
+      if (p.pm === 'deemed') {
+        document.querySelector('input[name="n' + i + '"][value="work"]').checked = true;
+        var sel = document.getElementById('t' + i);
+        sel.value = '17:30';
+        toggleTime(i);
+        addAutoChip(i, 'pm');
+        any = true;
+      } else if (p.pm === 'off') { any = true; }
+    });
+    if (any) {
+      document.getElementById('deemed-banner').classList.remove('hidden');
+      var wc = document.getElementById('weekend-counter');
+      if (wc && !wc.classList.contains('hidden')) updateCounter();
+    }
+  }
+
   // ===== 先行申告カレンダー（2026-11-16追加） =====
-  var ADV_OFFS = null, ADV_ME = '', ADV_MONTH = '', ADV_MONTHS = [], ADV_EDIT_OPEN = false, ADV_MY = {}, ADV_FROM = '';
+  var ADV_OFFS = null, ADV_ME = '', ADV_MONTH = '', ADV_MONTHS = [], ADV_EDIT_OPEN = false, ADV_MY = {};
   var ADV_SHORT = { '清水真子': '清水', '宮﨑紅葉': '宮﨑', '森田有稀': '森田', '大城菜々実': '大城', '髙橋和': '髙橋', '秦美沙姫': '秦', '前田心輝': '前田', '夛賀裕也': '夛賀', '坂井勝': '坂井' };
   var ADV_CLOSED = [['2026-12-30', '2027-01-05']];
   function advTodayJst() { var j = new Date(Date.now() + 9 * 3600 * 1000); return j.getUTCFullYear() + '-' + ('0' + (j.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + j.getUTCDate()).slice(-2); }
@@ -1122,13 +1201,7 @@ body.training #training-notice { display: block; }
       delete window[cb];
       if (!res || res.status !== 'ok') { wrap.innerHTML = '<div class="sub">カレンダーを読み込めませんでした。</div>'; return; }
       ADV_OFFS = res.offs || {}; ADV_ME = res.fullName || '';
-      ADV_FROM = res.from || '';
-      if (res.period && res.period.start && res.period.days && res.period.start !== PERIOD.start) {
-        PERIOD = res.period;
-        PERIOD.days.forEach(function (d) { d.isHol = HOLIDAYS[d.date] === 1; });
-        buildShiftForm();
-      }
-      var base = (ADV_FROM || advTodayJst()).slice(0, 7).split('-');
+      var base = advTodayJst().slice(0, 7).split('-');
       ADV_MONTHS = [0, 1, 2].map(function (k) { var d = new Date(Date.UTC(+base[0], +base[1] - 1 + k, 1)); return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2); });
       ADV_MONTH = ADV_MONTHS[0];
       renderAdvTabs(); renderAdvCalendar();
@@ -1162,7 +1235,6 @@ body.training #training-notice { display: block; }
         var iso = advAddDays(gridStart, w * 7 + c);
         var cls = (c === 0 ? 'sun' : '') + (c === 6 ? ' sat' : '');
         if (iso.slice(0, 7) !== ADV_MONTH) { html += '<td class="adv-cell out ' + cls + '"></td>'; continue; }
-        if (ADV_FROM && iso < ADV_FROM) { html += '<td class="adv-cell out ' + cls + '"></td>'; continue; }
         var inner = '<div class="adv-dnum">' + (+iso.slice(8)) + '</div>';
         if (advIsClosed(iso)) {
           inner += '<div class="adv-closed">' + (advInClosedRange(iso) ? '休業' : '定休日') + '</div>';
@@ -1199,7 +1271,6 @@ body.training #training-notice { display: block; }
     for (var d = 1; d <= last; d++) {
       var iso = ADV_MONTH + '-' + ('0' + d).slice(-2);
       if (advIsClosed(iso)) continue;
-      if (ADV_FROM && iso < ADV_FROM) continue;
       ADV_MY[iso] = (((ADV_OFFS || {})[iso] || {})[ADV_ME] || []).slice();
     }
   }
@@ -1516,6 +1587,7 @@ body.training #training-notice { display: block; }
       document.getElementById('hello-name').textContent = p.displayName;
       document.getElementById('hello-avatar').textContent = (p.displayName || '？').charAt(0);
       buildShiftForm();
+      loadPrefill();
       buildTimecardForm();
       checkRegistration();
       history.replaceState({ view: 'home' }, '');
