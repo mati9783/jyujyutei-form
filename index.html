@@ -1348,8 +1348,18 @@ body.training #training-notice { display: block; }
   }
 
   var registered = null;
-  function checkRegistration() {
-    var cb = 'whoCb_' + Date.now();
+  // 起動直後の初回だけ loadQuests の取得を抑止する（bootstrap がクエストを届けるため）
+  var suppressQuestLoad = true;
+  function applyRegNotice(isRegistered) {
+    var ns = document.querySelectorAll('.reg-notice');
+    for (var i = 0; i < ns.length; i++) ns[i].classList.toggle('hidden', !!isRegistered);
+    var bs = document.querySelectorAll('button.submit');
+    for (var j = 0; j < bs.length; j++) bs[j].disabled = !isRegistered;
+  }
+  // 起動時ブートストラップ（2026-12-11）: 本人確認＋自動入力＋クエストを1回で取得。
+  // 端末キャッシュがあれば即ホーム表示し、取得結果で裏から更新する。
+  function bootstrap() {
+    var cb = 'bootCb_' + Date.now();
     var homeShown = false;
     var timer = null;
     function showHomeOnce() {
@@ -1358,30 +1368,48 @@ body.training #training-notice { display: block; }
       if (timer !== null) { clearTimeout(timer); timer = null; }
       show('home');
     }
+    function fallback() {
+      showHomeOnce();
+      loadPrefill();
+      suppressQuestLoad = false;
+      loadQuests();
+    }
     window[cb] = function (res) {
       delete window[cb];
-      registered = !!(res && res.status === 'ok' && res.registered);
-      MY_TRAINING = !!(res && res.training);
-      if (res && res.staffModes) STAFF_MODES = res.staffModes;
+      if (!res || res.status !== 'ok') { fallback(); return; }
+      registered = !!res.registered;
+      MY_TRAINING = !!res.training;
+      if (res.staffModes) STAFF_MODES = res.staffModes;
       applyMode();
-      if (res && res.isOwner) { setupDebugPicker(res.staffList || []); }
-      if (!registered) {
-        var ns = document.querySelectorAll('.reg-notice');
-        for (var i = 0; i < ns.length; i++) ns[i].classList.remove('hidden');
-        var bs = document.querySelectorAll('button.submit');
-        for (var j = 0; j < bs.length; j++) bs[j].disabled = true;
+      if (res.isOwner) { setupDebugPicker(res.staffList || []); }
+      applyRegNotice(registered);
+      if (res.prefill && res.prefill.active) {
+        PREFILL = res.prefill.days || {};
+        applyPrefill();
       }
+      renderQuests(res.quests);
+      storeSet('jyujyutei-boot-cache', JSON.stringify({ registered: registered, training: MY_TRAINING }));
       showHomeOnce();
     };
     timer = setTimeout(function () {
       showHomeOnce();
     }, 3000);
+    var cached = null;
+    try { cached = JSON.parse(storeGet('jyujyutei-boot-cache') || 'null'); } catch (e) { cached = null; }
+    if (cached) {
+      registered = !!cached.registered;
+      MY_TRAINING = !!cached.training;
+      applyMode();
+      applyRegNotice(registered);
+      showHomeOnce();
+    }
     var s = document.createElement('script');
     s.onerror = function () {
       delete window[cb];
-      showHomeOnce();
+      fallback();
     };
-    s.src = WEB_APP_URL + '?action=whoami&token=' + encodeURIComponent(liff.getAccessToken()) + '&callback=' + cb;
+    s.src = WEB_APP_URL + '?action=bootstrap&token=' + encodeURIComponent(liff.getAccessToken()) + dbgSuffix() +
+      '&dates=' + PERIOD.days.map(function (d) { return d.date; }).join(',') + '&callback=' + cb;
     document.body.appendChild(s);
   }
 
@@ -1603,11 +1631,10 @@ body.training #training-notice { display: block; }
       document.getElementById('hello-name').textContent = p.displayName;
       document.getElementById('hello-avatar').textContent = (p.displayName || '？').charAt(0);
       buildShiftForm();
-      loadPrefill();
       buildTimecardForm();
-      checkRegistration();
+      bootstrap();
       history.replaceState({ view: 'home' }, '');
-      // ホーム表示は checkRegistration 内で applyMode() 適用後に行う（研修モードのメニューが一瞬見えるのを防ぐ）
+      // ホーム表示は bootstrap 内で行う（キャッシュがあれば即表示、なければ応答後に表示して研修メニューのチラつきを防ぐ）
     }).catch(function (err) {
       dbg('初期化に失敗: ' + (err && err.message ? err.message : err));
       document.getElementById('view-loading').firstChild.textContent =
@@ -1745,28 +1772,36 @@ body.training #training-notice { display: block; }
       label: (weekend ? '土日祝' : '平日') + '・' + (q.seg === '夜' ? '夜' : '昼')
     };
   }
+  function renderQuests(quests) {
+    var board = document.getElementById('quest-board');
+    if (!board) return;
+    if (effTraining()) { board.innerHTML = ''; return; }
+    if (!quests || quests.length === 0) { board.innerHTML = ''; return; }
+    QUESTS = quests;
+    var html = '<div class="quest"><span class="quest-head">⚔ クエスト発生中!!</span>';
+    QUESTS.forEach(function (q, i) {
+      var k = questKind(q);
+      html += '<div class="quest-card q-' + k.kind + '"><span class="quest-kind">' + k.label + '</span><div class="quest-date">' + questDateLabel(q) + '</div>'
+        + '<div class="quest-desc">' + q.label + '</div>'
+        + '<div class="quest-reward">報酬：' + q.reward + '</div>'
+        + (q.joined
+          ? '<button class="quest-btn joined" disabled>立候補済み</button>'
+          : '<button class="quest-btn" onclick="openQuest(event,' + i + ')">立候補する！</button>')
+        + '</div>';
+    });
+    html += '</div>';
+    board.innerHTML = html;
+  }
   function loadQuests() {
+    if (suppressQuestLoad) { suppressQuestLoad = false; return; }
     var board = document.getElementById('quest-board');
     if (!board || typeof liff === 'undefined' || !liff.getAccessToken) return;
     if (effTraining()) { board.innerHTML = ''; return; }
     var cb = 'questCb_' + Date.now();
     window[cb] = function (res) {
       delete window[cb];
-      if (!res || res.status !== 'ok' || !res.quests || res.quests.length === 0) { board.innerHTML = ''; return; }
-      QUESTS = res.quests;
-      var html = '<div class="quest"><span class="quest-head">⚔ クエスト発生中!!</span>';
-      QUESTS.forEach(function (q, i) {
-        var k = questKind(q);
-        html += '<div class="quest-card q-' + k.kind + '"><span class="quest-kind">' + k.label + '</span><div class="quest-date">' + questDateLabel(q) + '</div>'
-          + '<div class="quest-desc">' + q.label + '</div>'
-          + '<div class="quest-reward">報酬：' + q.reward + '</div>'
-          + (q.joined
-            ? '<button class="quest-btn joined" disabled>立候補済み</button>'
-            : '<button class="quest-btn" onclick="openQuest(event,' + i + ')">立候補する！</button>')
-          + '</div>';
-      });
-      html += '</div>';
-      board.innerHTML = html;
+      if (!res || res.status !== 'ok') { board.innerHTML = ''; return; }
+      renderQuests(res.quests);
     };
     var s = document.createElement('script');
     s.src = WEB_APP_URL + '?action=quests&token=' + encodeURIComponent(liff.getAccessToken()) + dbgSuffix() + '&callback=' + cb;
