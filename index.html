@@ -374,7 +374,7 @@ body.training #training-notice { display: block; }
       <div><div class="t">タイムカード</div><div class="s">出勤・退勤を記録する</div></div>
       <div class="go">›</div>
     </div>
-    <div class="card c-yellow tilt-r hide-in-training" onclick="cardGo(this,event,'shift')">
+    <div class="card c-yellow tilt-r" onclick="cardGo(this,event,'shift')">
       <div class="ic">✎</div>
       <div><div class="t">シフトを提出する</div><div class="s">休み希望・出勤できる日を送る</div></div>
       <div class="go">›</div>
@@ -459,7 +459,7 @@ body.training #training-notice { display: block; }
   <button class="backbtn" onclick="goBack()">← もどる</button>
   <div><span class="scr-title">シフトを提出する</span></div>
   <div class="panel">
-  <div id="adv-block" style="margin-bottom:16px;">
+  <div id="adv-block" class="hide-in-training" style="margin-bottom:16px;">
     <div style="font-weight:bold;font-size:16px;">先行申告カレンダー</div>
     <div class="sub">先に分かっている「出勤できない日」が見えます。自分の出られない日は、先に登録しておいてください。休み希望は先着順で確定ではありません。</div>
     <div id="adv-tabs"></div>
@@ -758,8 +758,8 @@ body.training #training-notice { display: block; }
   var profile = null;
 
   function show(name) {
-    // 研修モードでは、使える画面（ホーム・タイムカード・シフト確認・完了）以外は開かせない
-    if (effTraining() && ['home', 'timecard', 'table', 'done', 'debug', 'loading'].indexOf(name) < 0) name = 'home';
+    // 研修モードでは、使える画面（ホーム・タイムカード・シフト提出・シフト確認・完了）以外は開かせない
+    if (effTraining() && ['home', 'timecard', 'shift', 'table', 'done', 'debug', 'loading'].indexOf(name) < 0) name = 'home';
     ['loading', 'home', 'shift', 'table', 'long', 'resign', 'done', 'timecard', 'history', 'emergency', 'quest', 'debug'].forEach(function (v) {
       document.getElementById('view-' + v).classList.toggle('hidden', v !== name);
     });
